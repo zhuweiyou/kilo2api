@@ -1,0 +1,11 @@
+name = "kilo2api"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-11-01"
+
+# worker-build 由 `cargo install worker-build` 提供；本地用 `wrangler dev` 跑。
+[build]
+command = "worker-build --release"
+
+[vars]
+DEBUG = "false"
+# API_KEY 用 `wrangler secret put API_KEY` 设置（Worker 不支持 PROXY_URL）。

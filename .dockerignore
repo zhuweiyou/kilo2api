@@ -1,0 +1,12 @@
+target
+bin
+dist
+public
+node_modules
+.git
+.github
+.idea
+.vscode
+docs
+*.node
+*.log

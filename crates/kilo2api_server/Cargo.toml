@@ -1,0 +1,30 @@
+[package]
+name = "kilo2api_server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "kilo2api standalone HTTP server (local / Docker)"
+
+[lib]
+name = "kilo2api_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kilo2api"
+path = "src/main.rs"
+
+[dependencies]
+kilo2api_core.workspace = true
+axum.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+http.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full"] }

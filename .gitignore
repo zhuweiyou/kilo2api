@@ -1,0 +1,26 @@
+# Rust 构建产物
+/target/
+/build/
+crates/kilo2api_worker/build/
+
+# 构建/分发产物（Release 资产由 CI 产出，不进仓库）
+/bin/
+/dist/
+/public/
+*.node
+*.exe
+*.log
+
+# Node
+node_modules/
+
+# 本地配置
+.env
+.env.*
+.vercel/
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,38 @@
+name: ci
+
+# 只在 PR 上跑；main 的 push 只触发 publish_image。
+on:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy -p kilo2api_worker --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo test --workspace
+
+  node:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p kilo2api_node --release --target x86_64-unknown-linux-gnu
+      - run: |
+          cp target/x86_64-unknown-linux-gnu/release/libkilo2api_node.so \
+            crates/kilo2api_node/kilo2api.linux-x64-gnu.node
+      - run: node --test crates/kilo2api_node/test/stream.test.mjs

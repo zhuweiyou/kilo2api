@@ -124,7 +124,7 @@ pnpm test           # vp test：Vitest（单元 + 假上游集成）
 ## CI / 发布
 
 - `.github/workflows/ci.yml`：push `main` / PR / 手动 → 跑 `vp check`、`vp test`、`vp build`，**不构建也不发布镜像**。
-- `.github/workflows/publish-image.yml`：push `main` 与推送 `v*` tag 都构建 **amd64 + arm64 双架构**（main 推 `latest` + `sha-<sha>`，tag 推版本 tag）；不监听 PR，别人的 PR 只跑 CI。
+- `.github/workflows/publish-image.yml`：push `main` 与推送 `v*` tag 都构建 **amd64 + arm64 双架构**（不用 QEMU：两个架构各自在原生 runner 构建、按 digest 推送，最后合并 manifest；main 推 `latest` + `sha-<sha>`，tag 推版本 tag）；不监听 PR，别人的 PR 只跑 CI。
 - `.github/workflows/release.yml`：手动填表选 `patch/minor/major` → 自动推算版本 → 构建产物（`kilo2api-dist-<ver>.tar.gz`、`kilo2api-src-<ver>.tar.gz`、`SHA256SUMS`）→ 打 tag → 建 GitHub Release → 触发镜像发布。
 
 镜像地址：`ghcr.io/zhuweiyou/kilo2api`（`latest` 跟 `main`，版本 tag 跟 Release）。

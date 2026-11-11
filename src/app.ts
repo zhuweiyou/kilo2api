@@ -15,6 +15,7 @@ import {
   type EnvSource,
 } from "./config"
 import { localError, transportErrorBody, upstreamErrorBody } from "./error"
+import { lookupIp } from "./ipinfo"
 import { Gate, GateError } from "./gate"
 import { SseCollector, SseMirror, decorateJson } from "./sse"
 import { Upstream, UpstreamError, readLimited, type UpstreamResponse } from "./upstream"
@@ -73,19 +74,6 @@ function mirrorStream(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Arr
   )
 }
 
-async function outboundIp(): Promise<string> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 8000)
-  try {
-    const response = await fetch("https://api.ipify.org", { signal: controller.signal })
-    const ip = (await response.text()).trim()
-    if (ip.length === 0) throw new Error("ip lookup returned empty body")
-    return ip
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: EnvSource }> {
   const catalog = new Catalog()
   const gate = new Gate(FREE_ONLY, DEFAULT_MODEL)
@@ -126,28 +114,11 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: EnvS
   app.get("/health", (c) => c.json(healthPayload(configFor(c.env))))
 
   app.get("/ip", async (c) => {
-    const request = c.req.raw as Request & {
-      cf?: Record<string, unknown>
+    const result = await lookupIp()
+    if (!result) {
+      return c.json(transportErrorBody("all IP providers failed"), 502)
     }
-    if (request.cf) {
-      const cf = request.cf
-      return c.json({
-        runtime: "cloudflare-worker",
-        cf: {
-          colo: cf.colo,
-          country: cf.country,
-          city: cf.city,
-          region: cf.region,
-          timezone: cf.timezone,
-        },
-      })
-    }
-    try {
-      const ip = await outboundIp()
-      return c.json({ ip })
-    } catch (error) {
-      return c.json(transportErrorBody(errorMessage(error)), 502)
-    }
+    return c.json({ ip: result.ip, source: result.source })
   })
 
   const models = async (c: Context<{ Bindings: EnvSource }>) => {

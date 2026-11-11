@@ -75,7 +75,7 @@ docker run -d --name kilo2api -p 8080:8080 -e API_KEY=sk-local-123 kilo2api:loca
 | POST | `/v1/chat/completions` | 对话，支持 `stream`、工具调用、图片输入 |
 | GET  | `/v1/models`           | 模型列表，只含免费模型                  |
 | GET  | `/health`              | 状态、版本                              |
-| GET  | `/ip`                  | 出口 IP（Worker 返回边缘位置）          |
+| GET  | `/ip`                  | 出口 IP（多个供应商并发查询，各端一致） |
 
 兼容别名：`/chat/completions`、`/models`。
 

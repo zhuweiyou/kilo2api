@@ -13,6 +13,3 @@ export { localError, transportErrorBody, upstreamErrorBody } from "./error"
 
 /** 默认应用实例：各端入口直接复用。 */
 export const app = createApp()
-
-// Vercel 的 Hono 预设以 src/index.ts 的默认导出作为入口，自动按原路径路由（包括 `/`）。
-export default app

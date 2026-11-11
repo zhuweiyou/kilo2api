@@ -2,7 +2,7 @@
 // 只做四件事，其余字段一律透传：覆盖 model、补 stream_options、
 // 删本地字段、清洗消息（reasoning_content → reasoning 等）。
 
-import { asRecord } from './util'
+import { asRecord } from "./util"
 
 /** 构造发往上游的请求体（返回新对象，不修改调用方入参）。 */
 export function build(payload: Record<string, unknown>, model: string): Record<string, unknown> {
@@ -13,7 +13,7 @@ export function build(payload: Record<string, unknown>, model: string): Record<s
   delete root.metadata
 
   const stream = root.stream === true
-  if (stream && !('stream_options' in root)) {
+  if (stream && !("stream_options" in root)) {
     root.stream_options = { include_usage: true }
   }
 
@@ -36,17 +36,17 @@ export function cleanMessages(messages: unknown[]): void {
 
     const reasoningContent = object.reasoning_content
     if (
-      typeof reasoningContent === 'string' &&
-      !('reasoning' in object) &&
-      reasoningContent !== ''
+      typeof reasoningContent === "string" &&
+      !("reasoning" in object) &&
+      reasoningContent !== ""
     ) {
       object.reasoning = reasoningContent
     }
     delete object.reasoning_content
 
-    const missingContent = !('content' in object) || object.content === null
-    if (missingContent && !('tool_calls' in object)) {
-      object.content = ''
+    const missingContent = !("content" in object) || object.content === null
+    if (missingContent && !("tool_calls" in object)) {
+      object.content = ""
     }
 
     if (Array.isArray(object.tool_calls)) {

@@ -1,11 +1,11 @@
 // Node 入口：@hono/node-server。`PROXY_URL` 通过 undici 的 ProxyAgent 注入到全局 fetch。
-import { serve } from '@hono/node-server'
+import { serve } from "@hono/node-server"
 
-import { app } from '../index'
-import { Config, validateProxyUrl } from '../config'
+import { app } from "../index"
+import { Config, validateProxyUrl } from "../config"
 
 async function installProxy(proxyUrl: string): Promise<void> {
-  const undici = await import('undici')
+  const undici = await import("undici")
   const dispatcher = new undici.ProxyAgent(proxyUrl)
   const proxyFetch = (input: unknown, init?: unknown): Promise<Response> => {
     const options = {

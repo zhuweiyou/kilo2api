@@ -1,25 +1,25 @@
 // 模型闸门：别名归一化 + 免费/付费判断。静态规则之外还要问上游 `isFree`，
 // 因为像 `stealth/glyph-cluster` 这类模型名字里没有 `:free` 后缀但确实免费。
 
-export const FREE_MODEL = 'kilo-auto/free'
-export const FREE_ROUTER_MODEL = 'openrouter/free'
+export const FREE_MODEL = "kilo-auto/free"
+export const FREE_ROUTER_MODEL = "openrouter/free"
 
 /** 静态免费规则。 */
 export function isFreeId(model: string): boolean {
   const id = model.trim().toLowerCase()
-  return id.length > 0 && (id === FREE_MODEL || id === FREE_ROUTER_MODEL || id.endsWith(':free'))
+  return id.length > 0 && (id === FREE_MODEL || id === FREE_ROUTER_MODEL || id.endsWith(":free"))
 }
 
 /** 常见别名 → 免费自动路由。 */
 export function alias(model: string): string | null {
   switch (model.trim().toLowerCase()) {
-    case 'auto':
-    case 'free':
-    case 'kilo':
-    case 'kilo-auto':
-    case 'kilo-code':
-    case 'default':
-    case 'kilo/default':
+    case "auto":
+    case "free":
+    case "kilo":
+    case "kilo-auto":
+    case "kilo-code":
+    case "default":
+    case "kilo/default":
       return FREE_MODEL
     default:
       return null
@@ -28,7 +28,7 @@ export function alias(model: string): string | null {
 
 /** 归一化模型名：空值用默认模型，别名映射到免费通道。 */
 export function resolveModelName(model: unknown, fallback: string): string {
-  const raw = typeof model === 'string' && model.trim() !== '' ? model.trim() : fallback
+  const raw = typeof model === "string" && model.trim() !== "" ? model.trim() : fallback
   return alias(raw) ?? raw
 }
 
@@ -40,7 +40,7 @@ export class GateError extends Error {
 
   constructor(model: string, reason: string, modelNotFound: boolean) {
     super(reason)
-    this.name = 'GateError'
+    this.name = "GateError"
     this.model = model
     this.reason = reason
     this.modelNotFound = modelNotFound
@@ -79,7 +79,7 @@ export class Gate {
     const messages = payload.messages
     const hasMessages = Array.isArray(messages) && messages.length > 0
     if (!hasMessages) {
-      throw new GateError(model, 'messages must be a non-empty array', false)
+      throw new GateError(model, "messages must be a non-empty array", false)
     }
     return model
   }

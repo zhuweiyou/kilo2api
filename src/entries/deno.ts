@@ -1,6 +1,6 @@
 // Deno 入口：`deno run --allow-net --allow-env dist/entries/deno.mjs`。
-import { app } from '../index'
-import { Config } from '../config'
+import { app } from "../index"
+import { Config } from "../config"
 
 interface DenoRuntime {
   serve: (
@@ -11,7 +11,7 @@ interface DenoRuntime {
 
 const runtime = globalThis as unknown as { Deno?: DenoRuntime }
 if (!runtime.Deno) {
-  throw new Error('Deno runtime not found: run this entry with `deno run`')
+  throw new Error("Deno runtime not found: run this entry with `deno run`")
 }
 
 const config = Config.fromEnv()

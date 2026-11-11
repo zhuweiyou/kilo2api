@@ -1,8 +1,8 @@
 // 模型列表缓存：TTL 内复用，拉取失败回退旧值；同时维护免费模型集合给闸门用。
 
-import { MODEL_CACHE_TTL_MS } from './config'
-import type { ModelInfo } from './model'
-import type { Upstream } from './upstream'
+import { MODEL_CACHE_TTL_MS } from "./config"
+import type { ModelInfo } from "./model"
+import type { Upstream } from "./upstream"
 
 export class Catalog {
   private cache: { models: ModelInfo[]; at: number } | null = null

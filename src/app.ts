@@ -1,11 +1,11 @@
 // Hono 应用：只暴露 OpenAI 兼容面。
 // 全部基于 Web 标准 API（fetch / Request / Response / ReadableStream），多端通用。
 
-import { Hono, type Context } from 'hono'
-import { cors } from 'hono/cors'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { Hono, type Context } from "hono"
+import { cors } from "hono/cors"
+import type { ContentfulStatusCode } from "hono/utils/http-status"
 
-import { Catalog } from './catalog'
+import { Catalog } from "./catalog"
 import {
   Config,
   DEFAULT_MODEL,
@@ -13,12 +13,12 @@ import {
   MAX_BODY_BYTES,
   type ConfigOptions,
   type EnvSource,
-} from './config'
-import { localError, transportErrorBody, upstreamErrorBody } from './error'
-import { Gate, GateError } from './gate'
-import { SseCollector, SseMirror, decorateJson } from './sse'
-import { Upstream, UpstreamError, readLimited, type UpstreamResponse } from './upstream'
-import { asRecord, errorMessage } from './util'
+} from "./config"
+import { localError, transportErrorBody, upstreamErrorBody } from "./error"
+import { Gate, GateError } from "./gate"
+import { SseCollector, SseMirror, decorateJson } from "./sse"
+import { Upstream, UpstreamError, readLimited, type UpstreamResponse } from "./upstream"
+import { asRecord, errorMessage } from "./util"
 
 export interface CreateAppOptions {
   /** 覆盖上游网关地址（测试或自建镜像用）。 */
@@ -28,32 +28,32 @@ export interface CreateAppOptions {
 }
 
 export const ENDPOINTS = [
-  '/v1/chat/completions',
-  '/chat/completions',
-  '/v1/models',
-  '/models',
-  '/health',
-  '/ip',
-  '/',
+  "/v1/chat/completions",
+  "/chat/completions",
+  "/v1/models",
+  "/models",
+  "/health",
+  "/ip",
+  "/",
 ]
 
-const CORS_HEADERS = ['Authorization', 'X-API-Key', 'x-api-key', 'Content-Type']
+const CORS_HEADERS = ["Authorization", "X-API-Key", "x-api-key", "Content-Type"]
 
 function toStatus(status: number): ContentfulStatusCode {
   return status as ContentfulStatusCode
 }
 
 function bearerFrom(headers: Headers): string {
-  const raw = (headers.get('authorization') ?? headers.get('x-api-key') ?? '').trim()
-  if (raw.toLowerCase().startsWith('bearer ')) return raw.slice(7).trim()
+  const raw = (headers.get("authorization") ?? headers.get("x-api-key") ?? "").trim()
+  if (raw.toLowerCase().startsWith("bearer ")) return raw.slice(7).trim()
   return raw
 }
 
 function sseHeaders(): Record<string, string> {
   return {
-    'content-type': 'text/event-stream; charset=utf-8',
-    'cache-control': 'no-cache, no-transform',
-    'x-accel-buffering': 'no',
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache, no-transform",
+    "x-accel-buffering": "no",
   }
 }
 
@@ -77,9 +77,9 @@ async function outboundIp(): Promise<string> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 8000)
   try {
-    const response = await fetch('https://api.ipify.org', { signal: controller.signal })
+    const response = await fetch("https://api.ipify.org", { signal: controller.signal })
     const ip = (await response.text()).trim()
-    if (ip.length === 0) throw new Error('ip lookup returned empty body')
+    if (ip.length === 0) throw new Error("ip lookup returned empty body")
     return ip
   } finally {
     clearTimeout(timer)
@@ -94,10 +94,10 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: EnvS
   const app = new Hono<{ Bindings: EnvSource }>()
 
   app.use(
-    '*',
+    "*",
     cors({
-      origin: '*',
-      allowMethods: ['GET', 'POST', 'OPTIONS'],
+      origin: "*",
+      allowMethods: ["GET", "POST", "OPTIONS"],
       allowHeaders: CORS_HEADERS,
     }),
   )
@@ -116,23 +116,23 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: EnvS
   ) => c.json(localError(message, code), toStatus(status))
 
   const healthPayload = (config: Config) => ({
-    status: 'ok',
+    status: "ok",
     version: config.version,
     endpoints: ENDPOINTS,
     proxy: config.proxyUrl !== null,
   })
 
-  app.get('/', (c) => c.json(healthPayload(configFor(c.env))))
-  app.get('/health', (c) => c.json(healthPayload(configFor(c.env))))
+  app.get("/", (c) => c.json(healthPayload(configFor(c.env))))
+  app.get("/health", (c) => c.json(healthPayload(configFor(c.env))))
 
-  app.get('/ip', async (c) => {
+  app.get("/ip", async (c) => {
     const request = c.req.raw as Request & {
       cf?: Record<string, unknown>
     }
     if (request.cf) {
       const cf = request.cf
       return c.json({
-        runtime: 'cloudflare-worker',
+        runtime: "cloudflare-worker",
         cf: {
           colo: cf.colo,
           country: cf.country,
@@ -153,7 +153,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: EnvS
   const models = async (c: Context<{ Bindings: EnvSource }>) => {
     const config = configFor(c.env)
     if (!config.authorized(bearerFrom(c.req.raw.headers))) {
-      return jsonError(c, 401, 'Invalid API key', 'invalid_api_key')
+      return jsonError(c, 401, "Invalid API key", "invalid_api_key")
     }
     const upstream = upstreamFor(config)
     try {
@@ -163,49 +163,49 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: EnvS
         .map((model) => {
           const item: Record<string, unknown> = {
             id: model.id,
-            object: 'model',
+            object: "model",
             created: model.created,
-            owned_by: 'kilo',
+            owned_by: "kilo",
           }
           if (model.name !== undefined) item.name = model.name
           return item
         })
-      return c.json({ object: 'list', data })
+      return c.json({ object: "list", data })
     } catch (error) {
       return c.json(transportErrorBody(errorMessage(error)), 502)
     }
   }
-  app.get('/v1/models', models)
-  app.get('/models', models)
+  app.get("/v1/models", models)
+  app.get("/models", models)
 
   const gateErrorResponse = (c: Context<{ Bindings: EnvSource }>, error: unknown) => {
     if (error instanceof GateError) {
       const status = error.modelNotFound ? 404 : 400
-      const code = error.modelNotFound ? 'model_not_found' : 'invalid_request'
+      const code = error.modelNotFound ? "model_not_found" : "invalid_request"
       return jsonError(c, status, error.reason, code)
     }
-    return jsonError(c, 400, 'invalid request', 'invalid_request')
+    return jsonError(c, 400, "invalid request", "invalid_request")
   }
 
   const chat = async (c: Context<{ Bindings: EnvSource }>) => {
     const config = configFor(c.env)
     if (!config.authorized(bearerFrom(c.req.raw.headers))) {
-      return jsonError(c, 401, 'Invalid API key', 'invalid_api_key')
+      return jsonError(c, 401, "Invalid API key", "invalid_api_key")
     }
 
     const raw = await c.req.text()
     if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
-      return jsonError(c, 413, 'request body too large', 'payload_too_large')
+      return jsonError(c, 413, "request body too large", "payload_too_large")
     }
 
     let payload: Record<string, unknown>
     try {
       const parsed: unknown = JSON.parse(raw)
       const record = asRecord(parsed)
-      if (!record) throw new Error('payload is not an object')
+      if (!record) throw new Error("payload is not an object")
       payload = record
     } catch {
-      return jsonError(c, 400, 'Invalid JSON body', 'invalid_json')
+      return jsonError(c, 400, "Invalid JSON body", "invalid_json")
     }
 
     const upstream = upstreamFor(config)
@@ -244,30 +244,30 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: EnvS
       }
       return await nonStreamResponse(response)
     } catch (error) {
-      if (error instanceof UpstreamError && error.kind === 'status' && error.status !== undefined) {
+      if (error instanceof UpstreamError && error.kind === "status" && error.status !== undefined) {
         const response = c.json(
-          upstreamErrorBody(error.status, error.body ?? ''),
+          upstreamErrorBody(error.status, error.body ?? ""),
           toStatus(error.status),
         )
-        if (error.retryAfter) response.headers.set('retry-after', error.retryAfter)
+        if (error.retryAfter) response.headers.set("retry-after", error.retryAfter)
         return response
       }
       return c.json(transportErrorBody(errorMessage(error)), 502)
     }
   }
-  app.post('/v1/chat/completions', chat)
-  app.post('/chat/completions', chat)
+  app.post("/v1/chat/completions", chat)
+  app.post("/chat/completions", chat)
 
-  app.notFound((c) => c.json(localError('Not found', 'not_found'), 404))
+  app.notFound((c) => c.json(localError("Not found", "not_found"), 404))
 
   return app
 }
 
 /** 上游给流但客户端要 JSON 时聚合；给完整 JSON 时补 reasoning_content。 */
 async function nonStreamResponse(response: UpstreamResponse): Promise<Response> {
-  const contentType = response.headers.get('content-type') ?? ''
+  const contentType = response.headers.get("content-type") ?? ""
   const buffer = await readLimited(response.body, MAX_BODY_BYTES)
-  if (contentType.includes('text/event-stream')) {
+  if (contentType.includes("text/event-stream")) {
     const collector = new SseCollector()
     collector.feedText(buffer)
     return Response.json(collector.intoValue())
@@ -276,6 +276,6 @@ async function nonStreamResponse(response: UpstreamResponse): Promise<Response> 
   try {
     return Response.json(JSON.parse(decorated))
   } catch {
-    return Response.json(transportErrorBody('upstream returned invalid JSON'), { status: 502 })
+    return Response.json(transportErrorBody("upstream returned invalid JSON"), { status: 502 })
   }
 }

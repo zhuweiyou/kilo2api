@@ -10,13 +10,13 @@ import {
   DEFAULT_USER_AGENT,
   MAX_ATTEMPTS,
   MODELS_PATH,
-} from './config'
-import { parseModels, type ModelInfo } from './model'
-import { backoff, retryAfterMs, retryable, sleep } from './retry'
-import { build } from './shape'
-import { errorMessage, machineId, randomHex, uuidV4 } from './util'
+} from "./config"
+import { parseModels, type ModelInfo } from "./model"
+import { backoff, retryAfterMs, retryable, sleep } from "./retry"
+import { build } from "./shape"
+import { errorMessage, machineId, randomHex, uuidV4 } from "./util"
 
-export type UpstreamErrorKind = 'status' | 'transport' | 'shape'
+export type UpstreamErrorKind = "status" | "transport" | "shape"
 
 export class UpstreamError extends Error {
   readonly kind: UpstreamErrorKind
@@ -30,7 +30,7 @@ export class UpstreamError extends Error {
     extra: { status?: number; body?: string; retryAfter?: string | null } = {},
   ) {
     super(message)
-    this.name = 'UpstreamError'
+    this.name = "UpstreamError"
     this.kind = kind
     this.status = extra.status
     this.body = extra.body
@@ -58,7 +58,7 @@ export async function readLimited(
   body: ReadableStream<Uint8Array> | null,
   limit: number,
 ): Promise<string> {
-  if (!body) return ''
+  if (!body) return ""
   const reader = body.getReader()
   const chunks: Uint8Array[] = []
   let total = 0
@@ -81,7 +81,7 @@ export async function readLimited(
       // 忽略取消时的错误。
     }
   }
-  let out = ''
+  let out = ""
   for (const chunk of chunks) out += decoder.decode(chunk, { stream: true })
   out += decoder.decode()
   return out
@@ -96,7 +96,7 @@ export class Upstream {
   private readonly machineId: string
 
   constructor(options: UpstreamOptions = {}) {
-    this.baseUrl = (options.baseUrl?.trim() || DEFAULT_GATEWAY_BASE_URL).replace(/\/+$/, '')
+    this.baseUrl = (options.baseUrl?.trim() || DEFAULT_GATEWAY_BASE_URL).replace(/\/+$/, "")
     this.token = options.token ?? ANONYMOUS_TOKEN
     this.userAgent = options.userAgent ?? DEFAULT_USER_AGENT
     this.editorName = options.editorName ?? DEFAULT_EDITOR_NAME
@@ -106,15 +106,15 @@ export class Upstream {
   private baseHeaders(): Record<string, string> {
     return {
       authorization: `Bearer ${this.token}`,
-      'content-type': 'application/json',
-      accept: 'application/json',
-      'user-agent': this.userAgent,
-      'http-referer': 'https://kilo.ai/',
-      'x-title': 'Kilo Code',
-      'x-kilocode-editorname': this.editorName,
-      'x-kilocode-machineid': this.machineId,
-      'x-kilocode-taskid': uuidV4(),
-      'x-kilocode-projectid': randomHex(20),
+      "content-type": "application/json",
+      accept: "application/json",
+      "user-agent": this.userAgent,
+      "http-referer": "https://kilo.ai/",
+      "x-title": "Kilo Code",
+      "x-kilocode-editorname": this.editorName,
+      "x-kilocode-machineid": this.machineId,
+      "x-kilocode-taskid": uuidV4(),
+      "x-kilocode-projectid": randomHex(20),
     }
   }
 
@@ -145,7 +145,7 @@ export class Upstream {
     try {
       serialized = JSON.stringify(build(payload, model))
     } catch (error) {
-      throw new UpstreamError('shape', errorMessage(error))
+      throw new UpstreamError("shape", errorMessage(error))
     }
     return this.sendChat(serialized)
   }
@@ -156,10 +156,10 @@ export class Upstream {
 
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       try {
-        const response = await this.send(url, 'POST', this.baseHeaders(), serialized)
+        const response = await this.send(url, "POST", this.baseHeaders(), serialized)
         if (response.status === 200) return response
 
-        const retryAfter = response.headers.get('retry-after')
+        const retryAfter = response.headers.get("retry-after")
         const body = await readLimited(response.body, 64 * 1024)
         last = { status: response.status, body, retryAfter }
         const canRetry = attempt + 1 < MAX_ATTEMPTS && retryable(response.status)
@@ -167,33 +167,33 @@ export class Upstream {
         await sleep(retryAfterMs(retryAfter) ?? backoff(attempt))
       } catch (error) {
         if (attempt + 1 === MAX_ATTEMPTS) {
-          throw new UpstreamError('transport', errorMessage(error))
+          throw new UpstreamError("transport", errorMessage(error))
         }
         await sleep(backoff(attempt))
       }
     }
 
     if (last) {
-      throw new UpstreamError('status', `upstream HTTP ${last.status}: ${last.body.trim()}`, {
+      throw new UpstreamError("status", `upstream HTTP ${last.status}: ${last.body.trim()}`, {
         status: last.status,
         body: last.body,
         retryAfter: last.retryAfter,
       })
     }
-    throw new UpstreamError('transport', 'upstream request failed')
+    throw new UpstreamError("transport", "upstream request failed")
   }
 
   /** 拉取模型列表并解析成 `ModelInfo`。 */
   async models(): Promise<ModelInfo[]> {
     let response: UpstreamResponse
     try {
-      response = await this.send(`${this.baseUrl}${MODELS_PATH}`, 'GET', this.baseHeaders())
+      response = await this.send(`${this.baseUrl}${MODELS_PATH}`, "GET", this.baseHeaders())
     } catch (error) {
-      throw new UpstreamError('transport', errorMessage(error))
+      throw new UpstreamError("transport", errorMessage(error))
     }
     if (response.status !== 200) {
       const body = await readLimited(response.body, 64 * 1024)
-      throw new UpstreamError('status', `upstream HTTP ${response.status}: ${body.trim()}`, {
+      throw new UpstreamError("status", `upstream HTTP ${response.status}: ${body.trim()}`, {
         status: response.status,
         body,
       })
@@ -202,7 +202,7 @@ export class Upstream {
     try {
       return parseModels(body)
     } catch (error) {
-      throw new UpstreamError('shape', errorMessage(error))
+      throw new UpstreamError("shape", errorMessage(error))
     }
   }
 }

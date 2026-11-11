@@ -120,3 +120,11 @@ pnpm test           # vp test：Vitest（单元 + 假上游集成）
 - SSE：逐帧把 `reasoning` 镜像成 `reasoning_content`，非流式时聚合上游流；
 - 重试：仅 429/5xx，`Retry-After` 优先，最多 3 次；
 - 错误：统一翻成 OpenAI 风格错误体，`/v1/models` 只列出免费模型。
+
+## CI / 发布
+
+- `.github/workflows/ci.yml`：push `main` / PR / 手动 → 跑 `vp check`、`vp test`、`vp build`，**不构建也不发布镜像**。
+- `.github/workflows/publish-image.yml`：push `main` 构建 `ghcr.io/<repo>:latest` 与 `sha-<sha>`（仅 **linux/amd64**，速度快）；推送 `v*` tag 构建 **amd64 + arm64** 双架构并打版本 tag；不监听 PR。
+- `.github/workflows/release.yml`：手动填表选 `patch/minor/major` → 自动推算版本 → 构建产物（`kilo2api-dist-<ver>.tar.gz`、`kilo2api-src-<ver>.tar.gz`、`SHA256SUMS`）→ 打 tag → 建 GitHub Release → 触发镜像发布。
+
+镜像地址：`ghcr.io/zhuweiyou/kilo2api`（`latest` 跟 `main`，版本 tag 跟 Release）。

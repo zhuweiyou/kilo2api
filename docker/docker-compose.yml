@@ -1,16 +1,22 @@
+name: kilo2api
+
 services:
   kilo2api:
     build:
       # 构建上下文是仓库根目录，Dockerfile 在 docker/ 下。
       context: ..
       dockerfile: docker/Dockerfile
+      args:
+        # 本地构建可用 VERSION=0.1.0 docker compose build 注入版本号，默认 dev。
+        VERSION: "${VERSION:-dev}"
     image: kilo2api:local
+    container_name: kilo2api
     ports:
-      - "8080:8080"
+      - "${PORT:-8080}:8080"
     environment:
-      - PORT=8080
-      - API_KEY=${API_KEY:-}
-      - DEBUG=${DEBUG:-false}
+      PORT: "8080"
+      API_KEY: "${API_KEY:-}"
+      DEBUG: "${DEBUG:-false}"
       # 需要代理出口时打开（Node 端生效）：
-      # - PROXY_URL=http://host.docker.internal:7890
+      # PROXY_URL: "http://host.docker.internal:7890"
     restart: unless-stopped

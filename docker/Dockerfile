@@ -19,9 +19,12 @@ RUN pnpm build
 RUN pnpm prune --prod
 
 FROM node:24-slim AS runtime
+# 构建期注入版本号，运行时通过 KILO2API_VERSION 透出到 /health。
+ARG VERSION="dev"
 WORKDIR /app
 ENV NODE_ENV=production \
-    PORT=8080
+    PORT=8080 \
+    KILO2API_VERSION=${VERSION}
 
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules

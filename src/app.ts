@@ -139,6 +139,22 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: EnvS
             owned_by: "kilo",
           }
           if (model.name !== undefined) item.name = model.name
+          if (model.contextLength !== undefined) item.context_length = model.contextLength
+          item.architecture = {
+            input_modalities: model.inputModalities,
+            output_modalities: model.outputModalities,
+          }
+          if (model.contextLength !== undefined || model.maxCompletionTokens !== undefined) {
+            const topProvider: Record<string, unknown> = {}
+            if (model.contextLength !== undefined) topProvider.context_length = model.contextLength
+            if (model.maxCompletionTokens !== undefined) {
+              topProvider.max_completion_tokens = model.maxCompletionTokens
+            }
+            item.top_provider = topProvider
+          }
+          if (model.supportedParameters.length > 0) {
+            item.supported_parameters = model.supportedParameters
+          }
           return item
         })
       return c.json({ object: "list", data })

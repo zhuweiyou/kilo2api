@@ -1,17 +1,31 @@
-# 构建阶段：静态链接 musl 二进制（纯 rustls，不依赖 OpenSSL）。
-FROM rust:bookworm AS builder
+# 多阶段构建：
+#  - build 阶段用 Vite+（vp pack）把各端入口打成纯 JS 产物；
+#  - runtime 阶段只带生产依赖 + dist，运行 `node dist/entries/node.mjs`。
+# 部署产物不需要 vite-plus，也不需要任何原生编译。
+FROM node:24-slim AS build
+WORKDIR /app
 
-ARG VERSION=dev
-ENV KILO2API_VERSION=${VERSION}
+RUN npm install -g pnpm
 
-WORKDIR /src
-COPY Cargo.toml rust-toolchain.toml ./
-COPY crates ./crates
-RUN rustup target add x86_64-unknown-linux-musl \
-    && cargo build --release -p kilo2api_server --target x86_64-unknown-linux-musl
+COPY package.json pnpm-lock.yaml* ./
+RUN pnpm install
 
-FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/kilo2api /kilo2api
-ENV PORT=8080
+COPY tsconfig.json vite.config.ts ./
+COPY src ./src
+COPY api ./api
+RUN pnpm build
+
+# 去掉 vite-plus 等构建期依赖，只保留运行时依赖（hono / @hono/node-server / undici）
+RUN pnpm prune --prod
+
+FROM node:24-slim AS runtime
+WORKDIR /app
+ENV NODE_ENV=production \
+    PORT=8080
+
+COPY --from=build /app/package.json ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+
 EXPOSE 8080
-ENTRYPOINT ["/kilo2api"]
+CMD ["node", "dist/entries/node.mjs"]

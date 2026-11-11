@@ -1,0 +1,28 @@
+{
+  "name": "kilo2api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An OpenAI-compatible proxy for the Kilo AI Gateway that runs on Node, Bun, Deno, Cloudflare Workers and Vercel. Vite+ is only the build toolchain; the deploy artifact is plain JavaScript.",
+  "type": "module",
+  "scripts": {
+    "dev": "vpx src/entries/node.ts",
+    "build": "vp pack",
+    "start": "node dist/entries/node.mjs",
+    "check": "vp check",
+    "test": "vp test",
+    "test:run": "vp test run",
+    "bun": "bun dist/entries/bun.mjs",
+    "deno": "deno run --allow-net --allow-env dist/entries/deno.mjs",
+    "dev:worker": "wrangler dev",
+    "deploy:worker": "wrangler deploy"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.6",
+    "hono": "^4.13.17",
+    "undici": "^8.12.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "vite-plus": "^1.5.1"
+  }
+}

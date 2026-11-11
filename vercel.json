@@ -1,16 +1,9 @@
 {
-  "buildCommand": "bash scripts/fetch_node.sh",
-  "outputDirectory": "public",
-  "functions": {
-    "api/index.js": {
-      "maxDuration": 300,
-      "includeFiles": "bin/*.node"
-    }
-  },
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "/api/index.js"
+      "destination": "/api/index"
     }
   ]
 }

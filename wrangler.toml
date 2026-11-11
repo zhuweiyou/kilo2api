@@ -1,0 +1,8 @@
+name = "kilo2api"
+main = "src/entries/cloudflare.ts"
+compatibility_date = "2026-11-01"
+
+# wrangler 自己用 esbuild 打包 TS 入口，部署 Cloudflare 不需要 vite-plus。
+# API_KEY 用 `wrangler secret put API_KEY` 设置；Worker 不支持 PROXY_URL。
+[vars]
+DEBUG = "false"

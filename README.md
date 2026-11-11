@@ -1,91 +1,100 @@
 # kilo2api
 
 把 [Kilo AI Gateway](https://kilo.ai/docs/gateway) 变成 OpenAI 兼容 API 的代理。
-四种部署方式，挑一个用。
+用 **Hono + TypeScript** 实现，一套代码同时跑在 **Node / Bun / Deno / Cloudflare Workers / Vercel**，
+不需要交叉编译。
 
-## 方式一：Docker
+> Vite+（`vp` / `vpx`）只用于**开发与构建**。构建产物是纯 JavaScript，部署阶段只需要运行时本身，
+> 不安装 vite-plus，也不做任何原生编译。
 
-```bash
-docker run -d --name kilo2api -p 8080:8080 \
-  -e API_KEY=sk-local-123 \
-  ghcr.io/zhuweiyou/kilo2api:latest
+## 目录结构
+
+```
+src/
+  config.ts      配置常量 + 环境变量
+  gate.ts        模型闸门（别名 / 免费规则）
+  shape.ts       请求整形（reasoning_content → reasoning 等）
+  sse.ts         SSE 镜像 + 聚合
+  model.ts       模型列表解析
+  retry.ts       429/5xx 重试
+  error.ts       OpenAI 风格错误体
+  upstream.ts    上游编排（全局 fetch，重试）
+  catalog.ts     模型列表缓存（TTL）
+  app.ts         Hono 应用（路由 / 鉴权 / 流式）
+  index.ts       默认 app + createApp + 核心导出
+  entries/
+    node.ts      @hono/node-server（支持 PROXY_URL）
+    bun.ts       Bun.serve
+    deno.ts      Deno.serve
+    cloudflare.ts Cloudflare Workers
+    vercel.ts    Vercel Edge Functions
+test/            单元测试 + 假上游集成测试（Vitest）
+api/index.ts     Vercel 函数入口
 ```
 
-支持 `linux/amd64` 与 `linux/arm64`，直接用 `latest`。
+## 快速开始（Node）
+
+```bash
+pnpm install
+pnpm dev            # vpx 直接跑 TypeScript，无需编译
+# 或先构建再跑产物
+pnpm build          # vp pack → dist/entries/node.mjs
+pnpm start          # node dist/entries/node.mjs
+```
 
 ```bash
 curl http://127.0.0.1:8080/health
 ```
 
-## 方式二：Vercel
+## 多端运行
 
-构建期直接使用 Release 里的 addon。
+| 端                 | 命令 / 入口                                                | 说明                                                  |
+| ------------------ | ---------------------------------------------------------- | ----------------------------------------------------- |
+| Node               | `pnpm dev` / `node dist/entries/node.mjs`                  | 原生 `fetch`，支持 `PROXY_URL`（undici ProxyAgent）   |
+| Bun                | `bun dist/entries/bun.mjs` 或 `bun run src/entries/bun.ts` | 默认导出 `{ port, fetch }`                            |
+| Deno               | `deno run --allow-net --allow-env dist/entries/deno.mjs`   | `Deno.serve`                                          |
+| Cloudflare Workers | `wrangler dev` / `wrangler deploy`                         | `main = src/entries/cloudflare.ts`，wrangler 自行打包 |
+| Vercel             | 导入仓库，`api/index.ts` + `vercel.json`                   | Edge Functions，`export default handle(app)`          |
 
-1. 把仓库导入 Vercel（Git 集成，`VERCEL_GIT_REPO_OWNER/SLUG` 会自动注入）；
-2. 配置环境变量 `API_KEY`（你自己定的本地密钥）；
-   - 如果不是用 Git 集成导入，额外设 `KILO2API_RELEASE_REPO`（默认 `zhuweiyou/kilo2api`）；
-   - 想钉住某个版本时设 `KILO2API_VERSION=v0.1.0`（默认 `latest`）；
-3. Deploy。`scripts/fetch_node.sh` 会把 `kilo2api.linux-x64-gnu.node` 下载到 `bin/`，函数里直接 `require`。
-
-部署完把客户端 `base_url` 指到部署域名加 `/v1` 即可。
-
-## 方式三：Cloudflare Worker
+Docker（多阶段，部署层不含 vite-plus）：
 
 ```bash
-curl -LO https://github.com/zhuweiyou/kilo2api/releases/latest/download/kilo2api.zip
-unzip kilo2api.zip -d kilo2api && cd kilo2api
-npx wrangler secret put API_KEY
-npx wrangler deploy
-```
-
-部署完成后 Cloudflare 会输出 `kilo2api.*.workers.dev` 形式的地址。
-Worker 侧不支持 `PROXY_URL`（边缘没有任意拨号），其余行为与 Docker 版一致。
-
-## 方式四：直接跑二进制
-
-从 Releases 下载 `kilo2api_linux_amd64` 或 `kilo2api_linux_arm64`：
-
-```bash
-chmod +x kilo2api_linux_amd64
-API_KEY=sk-local-123 PORT=8080 ./kilo2api_linux_amd64
-```
-
-## 客户端接入
-
-- `base_url`：`http://127.0.0.1:8080/v1`（Vercel / Worker 换成你的域名）
-- `api_key`：`API_KEY` 的值（没设就不校验）
-- `model`：`auto`（等于 `kilo-auto/free`）或 `/v1/models` 里的任意免费模型
-
-```bash
-curl -N http://127.0.0.1:8080/v1/chat/completions \
-  -H "Authorization: Bearer sk-local-123" \
-  -H "Content-Type: application/json" \
-  -d '{"model":"auto","stream":true,"messages":[{"role":"user","content":"你好"}]}'
+docker build -t kilo2api:local .
+docker run -d --name kilo2api -p 8080:8080 -e API_KEY=sk-local-123 kilo2api:local
 ```
 
 ## 接口
 
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
+| 方法 | 路径                   | 说明                                    |
+| ---- | ---------------------- | --------------------------------------- |
 | POST | `/v1/chat/completions` | 对话，支持 `stream`、工具调用、图片输入 |
-| GET | `/v1/models` | 模型列表，只含免费模型 |
-| GET | `/health` | 状态、版本 |
-| GET | `/ip` | 出口 IP（Docker 版）；Worker 返回边缘位置信息 |
+| GET  | `/v1/models`           | 模型列表，只含免费模型                  |
+| GET  | `/health`              | 状态、版本                              |
+| GET  | `/ip`                  | 出口 IP（Worker 返回边缘位置）          |
 
 兼容别名：`/chat/completions`、`/models`。
 
 ## 环境变量
 
-| 变量 | 默认 | 说明 |
-| --- | --- | --- |
-| `PORT` | `8080` | 监听端口（仅 Docker / 二进制） |
-| `API_KEY` | 空 | 本地鉴权密钥，逗号分隔多个，空表示不校验 |
-| `DEBUG` | `false` | 调试日志 |
-| `PROXY_URL` | 空 | 上游出口：`http://`、`https://`、`socks5://`（Worker 忽略） |
+| 变量                | 默认     | 说明                                          |
+| ------------------- | -------- | --------------------------------------------- |
+| `PORT`              | `8080`   | 监听端口（Node/Bun/Deno）                     |
+| `API_KEY`           | 空       | 本地鉴权密钥，逗号分隔多个，空表示不校验      |
+| `DEBUG`             | `false`  | 调试日志                                      |
+| `PROXY_URL`         | 空       | 上游出口：`http/https/socks5`（仅 Node 生效） |
+| `KILO2API_BASE_URL` | 官方网关 | 覆盖上游地址（自建镜像 / 测试）               |
 
-## 文档
+## 开发与检查
 
-- [docs/build.md](docs/build.md)：三种产物的构建与发布形态
-- [docs/architecture.md](docs/architecture.md)：闸门、整形、SSE、重试的实现
-- [docs/upstream.md](docs/upstream.md)：上游实测结论与官方客户端常量
-- [AGENTS.md](AGENTS.md)：开发约定与测试矩阵
+```bash
+pnpm check          # vp check：oxlint + oxfmt + 类型检查
+pnpm test           # vp test：Vitest（单元 + 假上游集成）
+```
+
+## 行为说明
+
+- 模型闸门：静态免费规则（`kilo-auto/free`、`openrouter/free`、`*:free`）+ 上游 `isFree` 刷新；
+- 请求整形：`reasoning_content` 改名 `reasoning`、补 `stream_options`、清洗工具调用参数；
+- SSE：逐帧把 `reasoning` 镜像成 `reasoning_content`，非流式时聚合上游流；
+- 重试：仅 429/5xx，`Retry-After` 优先，最多 3 次；
+- 错误：统一翻成 OpenAI 风格错误体，`/v1/models` 只列出免费模型。

@@ -36,6 +36,20 @@ function processEnv(): EnvSource {
   return scope.process?.env ?? {}
 }
 
+// Vercel Edge 只会内联「静态引用」的 process.env.XXX（动态下标访问拿不到）。
+// 这里对每个变量做一次静态读取，Node / Edge 都能取到值。
+function staticEnv(): EnvSource {
+  if (typeof process === "undefined" || !process.env) return {}
+  return {
+    API_KEY: process.env.API_KEY,
+    DEBUG: process.env.DEBUG,
+    PORT: process.env.PORT,
+    PROXY_URL: process.env.PROXY_URL,
+    KILO2API_BASE_URL: process.env.KILO2API_BASE_URL,
+    KILO2API_VERSION: process.env.KILO2API_VERSION,
+  }
+}
+
 export function splitKeys(raw?: string): string[] {
   if (!raw) return []
   return raw
@@ -91,7 +105,9 @@ export class Config {
 
   /** 从环境变量读取；`env` 优先于 `process.env`，`overrides` 再覆盖。 */
   static fromEnv(env: EnvSource = {}, overrides: ConfigOptions = {}): Config {
-    const read = (key: string): string | undefined => env[key] ?? processEnv()[key]
+    const fixed = staticEnv()
+    const dynamic = processEnv()
+    const read = (key: string): string | undefined => env[key] ?? fixed[key] ?? dynamic[key]
 
     const rawProxy = (read("PROXY_URL") ?? "").trim()
     const rawPort = Number.parseInt((read("PORT") ?? "").trim(), 10)

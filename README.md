@@ -84,10 +84,27 @@ docker run -d --name kilo2api -p 8080:8080 -e API_KEY=sk-local-123 kilo2api:loca
 | 变量                | 默认     | 说明                                          |
 | ------------------- | -------- | --------------------------------------------- |
 | `PORT`              | `8080`   | 监听端口（Node/Bun/Deno）                     |
-| `API_KEY`           | 空       | 本地鉴权密钥，逗号分隔多个，空表示不校验      |
+| `API_KEY`           | 空       | 鉴权密钥，逗号分隔多个；空表示不校验          |
 | `DEBUG`             | `false`  | 调试日志                                      |
 | `PROXY_URL`         | 空       | 上游出口：`http/https/socks5`（仅 Node 生效） |
 | `KILO2API_BASE_URL` | 官方网关 | 覆盖上游地址（自建镜像 / 测试）               |
+
+配置方式（设置 `API_KEY` 后，`/v1/chat/completions` 和 `/v1/models` 都需要带 `Authorization: Bearer <key>`；`/health`、`/ip` 始终公开）：
+
+```bash
+# Node / 二进制
+API_KEY=sk-xxx PORT=8080 node dist/entries/node.mjs
+
+# Docker
+docker run -p 8080:8080 -e API_KEY=sk-xxx kilo2api:local
+
+# Cloudflare Workers（Secret，立即生效）
+wrangler secret put API_KEY
+
+# Vercel（Production 环境变量，加完后重新部署）
+vercel env add API_KEY production --value "sk-xxx" --yes
+vercel deploy --prod --yes
+```
 
 ## 开发与检查
 

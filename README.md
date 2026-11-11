@@ -29,7 +29,7 @@ src/
     cloudflare.ts Cloudflare Workers
     vercel.ts    Vercel Edge Functions
 test/            单元测试 + 假上游集成测试（Vitest）
-api/index.ts     Vercel 函数入口
+api/index.js     Vercel 函数入口（直接引用 dist 产物）
 ```
 
 ## 快速开始（Node）
@@ -54,12 +54,17 @@ curl http://127.0.0.1:8080/health
 | Bun                | `bun dist/entries/bun.mjs` 或 `bun run src/entries/bun.ts` | 默认导出 `{ port, fetch }`                            |
 | Deno               | `deno run --allow-net --allow-env dist/entries/deno.mjs`   | `Deno.serve`                                          |
 | Cloudflare Workers | `wrangler dev` / `wrangler deploy`                         | `main = src/entries/cloudflare.ts`，wrangler 自行打包 |
-| Vercel             | 导入仓库，`api/index.ts` + `vercel.json`                   | Edge Functions，`export default handle(app)`          |
+| Vercel             | 导入仓库，`api/index.js` + `vercel.json`                   | Edge Function，引用 `dist` 产物                       |
 
-Docker（多阶段，部署层不含 vite-plus）：
+Docker（多阶段，部署层不含 vite-plus；Dockerfile 在 `docker/` 下，构建上下文是仓库根目录）：
 
 ```bash
-docker build -t kilo2api:local .
+# 直接构建（-f 指定 Dockerfile，最后的 . 是仓库根目录）
+docker build -f docker/Dockerfile -t kilo2api:local .
+
+# 或用 compose（自带构建上下文与端口映射）
+docker compose -f docker/docker-compose.yml up -d --build
+
 docker run -d --name kilo2api -p 8080:8080 -e API_KEY=sk-local-123 kilo2api:local
 ```
 

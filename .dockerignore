@@ -6,9 +6,6 @@ dist
 .github
 .idea
 .vscode
-docs
-crates
-target
 *.log
 .env
 .env.*

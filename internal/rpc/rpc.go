@@ -71,7 +71,11 @@ func (h *Handler) Handle(ctx context.Context, raw []byte, emit emitter) {
 	case "health":
 		payload := map[string]any{"status": "ok", "version": config.Version, "endpoints": endpointList, "proxy": h.cfg.ProxyURL != "", "mode": h.cfg.Mode}
 		if h.pool != nil && h.pool.Size() > 0 {
-			payload["nodes"] = h.pool.Size()
+			total, available, cooling := h.pool.Stats()
+			payload["nodes"] = total
+			payload["nodes_available"] = available
+			payload["nodes_cooling"] = cooling
+			payload["node_strategy"] = h.cfg.NodeStrategy
 		}
 		emitResult(emit, req.ID, payload)
 	case "models":

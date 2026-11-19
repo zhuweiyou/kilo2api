@@ -101,7 +101,11 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		"mode":      s.cfg.Mode,
 	}
 	if s.pool != nil && s.pool.Size() > 0 {
-		payload["nodes"] = s.pool.Size()
+		total, available, cooling := s.pool.Stats()
+		payload["nodes"] = total
+		payload["nodes_available"] = available
+		payload["nodes_cooling"] = cooling
+		payload["node_strategy"] = s.cfg.NodeStrategy
 	}
 	writeJSON(w, http.StatusOK, payload, nil)
 }

@@ -35,9 +35,11 @@ type Config struct {
 	Timeout        time.Duration
 	ProxyURL       string
 	// Mode: standalone（默认，直连上游）/ gateway（聚合节点）/ node（作为节点直连上游）。
-	Mode    string
-	Nodes   []string
-	NodeKey string
+	Mode            string
+	Nodes           []string
+	NodeKey         string
+	NodeStrategy    string
+	NodeMaxAttempts int
 }
 
 // Load 读取环境变量；非法值直接报错，避免“以为配了其实没生效”。
@@ -73,18 +75,24 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	strategy, err := loadNodeStrategy()
+	if err != nil {
+		return Config{}, err
+	}
 
 	return Config{
-		APIKeys:        splitKeys(os.Getenv("API_KEY")),
-		Debug:          os.Getenv("DEBUG") == "true",
-		Port:           loadPort(),
-		BaseURL:        base,
-		ConnectTimeout: loadConnectTimeout(),
-		Timeout:        loadTimeout(),
-		ProxyURL:       proxy,
-		Mode:           mode,
-		Nodes:          nodes,
-		NodeKey:        strings.TrimSpace(os.Getenv("NODE_API_KEY")),
+		APIKeys:         splitKeys(os.Getenv("API_KEY")),
+		Debug:           os.Getenv("DEBUG") == "true",
+		Port:            loadPort(),
+		BaseURL:         base,
+		ConnectTimeout:  loadConnectTimeout(),
+		Timeout:         loadTimeout(),
+		ProxyURL:        proxy,
+		Mode:            mode,
+		Nodes:           nodes,
+		NodeKey:         strings.TrimSpace(os.Getenv("NODE_API_KEY")),
+		NodeStrategy:    strategy,
+		NodeMaxAttempts: loadNodeMaxAttempts(),
 	}, nil
 }
 
@@ -119,6 +127,31 @@ func loadNodes() ([]string, error) {
 		nodes = append(nodes, value)
 	}
 	return nodes, nil
+}
+
+func loadNodeStrategy() (string, error) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("NODE_STRATEGY"))) {
+	case "", "round_robin", "round-robin", "rr", "polling":
+		return "round_robin", nil
+	case "random":
+		return "random", nil
+	case "fill", "sticky", "first":
+		return "fill", nil
+	default:
+		return "", fmt.Errorf("NODE_STRATEGY 只能是 round_robin / random / fill，当前为 %q", os.Getenv("NODE_STRATEGY"))
+	}
+}
+
+func loadNodeMaxAttempts() int {
+	raw := strings.TrimSpace(os.Getenv("NODE_MAX_ATTEMPTS"))
+	if raw == "" {
+		return 3
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 1 || value > 10 {
+		return 3
+	}
+	return value
 }
 
 func splitKeys(raw string) []string {

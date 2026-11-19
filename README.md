@@ -70,9 +70,16 @@ VERCEL_TOKEN=xxx ./bin/kilo2api -deploy -nodes 5 -api-key sk-xxx
 ```bash
 # 节点
 MODE=node PORT=8081 ./bin/kilo2api
-# 网关（把请求轮询转发到节点）
-MODE=gateway NODES=http://127.0.0.1:8081 PORT=8080 ./bin/kilo2api
+# 网关（轮询 + 失败冷却 + 自动切换节点）
+MODE=gateway NODES=http://127.0.0.1:8081 PORT=8080 \
+NODE_STRATEGY=round_robin NODE_MAX_ATTEMPTS=3 ./bin/kilo2api
 ```
+
+网关策略（全部内存态，Vercel 冷启动即重置，不持久化）：
+- `round_robin`（默认）/ `random` / `fill` 三种选节点策略；
+- 节点传输失败或返回 429/5xx → 进入**指数冷却**（5s→10s→20s→…，上限 60s），冷却期间跳过该节点；
+- 一次请求最多尝试 `NODE_MAX_ATTEMPTS` 个不同节点，失败自动切下一个；
+- 全部节点冷却时按最早恢复的兜底（fail-open），成功一次即清零失败次数。
 
 ## 接口
 
@@ -96,6 +103,8 @@ MODE=gateway NODES=http://127.0.0.1:8081 PORT=8080 ./bin/kilo2api
 | `MODE` | `standalone` | `standalone` / `node` / `gateway` |
 | `NODES` | 空 | gateway 模式下的节点地址（逗号分隔） |
 | `NODE_API_KEY` | 空 | gateway 访问节点用的 key |
+| `NODE_STRATEGY` | `round_robin` | 节点选择：`round_robin` / `random` / `fill` |
+| `NODE_MAX_ATTEMPTS` | `3` | 单次请求最多尝试几个节点（含首次） |
 | `KILO2API_BASE_URL` | 官方网关 | 覆盖上游地址 |
 | `KILO2API_CONNECT_TIMEOUT_MS` | `90000` | 建连 / 等响应头超时 |
 | `KILO2API_TIMEOUT_MS` | `300000` | 单次请求总超时（对齐 Vercel 免费计划 5 分钟） |

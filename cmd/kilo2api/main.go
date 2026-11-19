@@ -65,8 +65,8 @@ func main() {
 
 	var pool *gateway.Pool
 	if cfg.Mode == "gateway" && len(cfg.Nodes) > 0 {
-		pool = gateway.New(cfg.Nodes, cfg.NodeKey)
-		log.Printf("gateway 模式：%d 个节点", pool.Size())
+		pool = gateway.New(cfg.Nodes, cfg.NodeKey, cfg.NodeStrategy, cfg.NodeMaxAttempts)
+		log.Printf("gateway 模式：%d 个节点，策略=%s，最多尝试=%d", pool.Size(), cfg.NodeStrategy, cfg.NodeMaxAttempts)
 	}
 
 	if *stdio {

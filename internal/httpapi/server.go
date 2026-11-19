@@ -20,7 +20,6 @@ const maxBodyBytes = 32 << 20
 
 var endpointList = []string{
 	"/v1/chat/completions", "/chat/completions",
-	"/v1/messages", "/v1/responses",
 	"/v1/models", "/models", "/health", "/ip",
 }
 
@@ -56,8 +55,6 @@ func New(cfg config.Config, service *kilo.Service, pool *gateway.Pool) http.Hand
 		api.Get("/models", server.models)
 		api.Post("/v1/chat/completions", server.chat)
 		api.Post("/chat/completions", server.chat)
-		api.Post("/v1/messages", server.messages)
-		api.Post("/v1/responses", server.responses)
 	})
 
 	router.NotFound(func(w http.ResponseWriter, r *http.Request) {
@@ -181,80 +178,6 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 
 	writeSSEHeaders(w)
 	writeMirroredStream(w, response.Body)
-}
-
-func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
-	raw, payload, ok := readJSONBody(w, r)
-	if !ok {
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Timeout)
-	defer cancel()
-
-	if s.pool != nil && s.pool.Size() > 0 {
-		response, err := s.pool.Do(ctx, r.Method, r.URL.Path, r.Header, raw)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, kilo.TransportError(err.Error()), nil)
-			return
-		}
-		proxyResponse(w, response)
-		return
-	}
-
-	chatPayload := kilo.AnthropicToChat(payload)
-	model, errBody, status := s.service.ResolveModel(ctx, chatPayload)
-	if errBody != nil {
-		writeJSON(w, status, errBody, nil)
-		return
-	}
-	result, err := s.service.Complete(ctx, chatPayload, model)
-	if err != nil {
-		writeUpstreamError(w, err)
-		return
-	}
-	if stream, _ := payload["stream"].(bool); stream {
-		writeSSEHeaders(w)
-		_, _ = w.Write([]byte(kilo.AnthropicSSE(result, model)))
-		return
-	}
-	writeJSON(w, http.StatusOK, kilo.ChatToAnthropic(result, model), nil)
-}
-
-func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
-	raw, payload, ok := readJSONBody(w, r)
-	if !ok {
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Timeout)
-	defer cancel()
-
-	if s.pool != nil && s.pool.Size() > 0 {
-		response, err := s.pool.Do(ctx, r.Method, r.URL.Path, r.Header, raw)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, kilo.TransportError(err.Error()), nil)
-			return
-		}
-		proxyResponse(w, response)
-		return
-	}
-
-	chatPayload := kilo.ResponsesToChat(payload)
-	model, errBody, status := s.service.ResolveModel(ctx, chatPayload)
-	if errBody != nil {
-		writeJSON(w, status, errBody, nil)
-		return
-	}
-	result, err := s.service.Complete(ctx, chatPayload, model)
-	if err != nil {
-		writeUpstreamError(w, err)
-		return
-	}
-	if stream, _ := payload["stream"].(bool); stream {
-		writeSSEHeaders(w)
-		_, _ = w.Write([]byte(kilo.ResponsesSSE(result, model)))
-		return
-	}
-	writeJSON(w, http.StatusOK, kilo.ChatToResponses(result, model), nil)
 }
 
 func readJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, map[string]any, bool) {

@@ -77,8 +77,6 @@ MODE=gateway NODES=http://127.0.0.1:8081 PORT=8080 ./bin/kilo2api
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | POST | `/v1/chat/completions` | OpenAI Chat，支持 stream / 工具调用 / 图片输入 |
-| POST | `/v1/messages` | Anthropic Messages 兼容 |
-| POST | `/v1/responses` | OpenAI Responses 兼容 |
 | GET | `/v1/models` | 模型列表（只含免费模型，标准格式含 context_length / architecture） |
 | GET | `/health` | 状态、版本、mode、节点数 |
 | GET | `/ip` | 出口 IP（Cloudflare trace） |

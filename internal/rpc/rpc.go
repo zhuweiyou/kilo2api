@@ -22,7 +22,6 @@ const maxBodyBytes = 32 << 20
 
 var endpointList = []string{
 	"/v1/chat/completions", "/chat/completions",
-	"/v1/messages", "/v1/responses",
 	"/v1/models", "/models", "/health", "/ip",
 }
 
@@ -107,10 +106,6 @@ func (h *Handler) Handle(ctx context.Context, raw []byte, emit emitter) {
 		emitResult(emit, req.ID, map[string]any{"ip": found, "source": source})
 	case "chat":
 		h.handleChat(ctx, req, emit)
-	case "messages":
-		h.handleCompat(ctx, req, emit, "messages")
-	case "responses":
-		h.handleCompat(ctx, req, emit, "responses")
 	default:
 		emitError(emit, req.ID, -32601, "method not found")
 	}
@@ -182,89 +177,6 @@ func (h *Handler) handleChat(ctx context.Context, req request, emit emitter) {
 		log.Printf("[rpc] stream done model=%s", model)
 	}
 	emitNotify(emit, req.ID, "end", map[string]any{})
-}
-
-func (h *Handler) handleCompat(ctx context.Context, req request, emit emitter, kind string) {
-	var params chatParams
-	if err := json.Unmarshal(req.Params, &params); err != nil {
-		emitError(emit, req.ID, -32602, "invalid params")
-		return
-	}
-	var payload map[string]any
-	if err := json.Unmarshal(params.Body, &payload); err != nil {
-		emitError(emit, req.ID, -32602, "invalid body")
-		return
-	}
-	path := "/v1/" + kind
-
-	if h.pool != nil && h.pool.Size() > 0 {
-		response, err := h.pool.Do(ctx, http.MethodPost, path, http.Header{"Content-Type": {"application/json"}}, params.Body)
-		if err != nil {
-			emitError(emit, req.ID, -32000, err.Error())
-			return
-		}
-		defer func() { _ = response.Body.Close() }()
-		if response.StatusCode != http.StatusOK {
-			text, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-			emitResult(emit, req.ID, map[string]any{"status": response.StatusCode, "error": kilo.ErrorBody(response.StatusCode, text)})
-			return
-		}
-		if params.Stream {
-			buffer := make([]byte, 4096)
-			for {
-				read, readErr := response.Body.Read(buffer)
-				if read > 0 {
-					emitNotify(emit, req.ID, "sse", map[string]any{"data": string(buffer[:read])})
-				}
-				if readErr != nil {
-					break
-				}
-			}
-			emitNotify(emit, req.ID, "end", map[string]any{})
-			return
-		}
-		body, _ := io.ReadAll(io.LimitReader(response.Body, maxBodyBytes))
-		var result map[string]any
-		if err := json.Unmarshal(body, &result); err != nil {
-			emitError(emit, req.ID, -32000, "invalid gateway response")
-			return
-		}
-		emitResult(emit, req.ID, result)
-		return
-	}
-
-	chatPayload := payload
-	if kind == "messages" {
-		chatPayload = kilo.AnthropicToChat(payload)
-	} else {
-		chatPayload = kilo.ResponsesToChat(payload)
-	}
-	model, errBody, status := h.service.ResolveModel(ctx, chatPayload)
-	if errBody != nil {
-		emitResult(emit, req.ID, map[string]any{"status": status, "error": errBody})
-		return
-	}
-	result, err := h.service.Complete(ctx, chatPayload, model)
-	if err != nil {
-		h.emitUpstream(emit, req.ID, err)
-		return
-	}
-	if params.Stream {
-		var sse string
-		if kind == "messages" {
-			sse = kilo.AnthropicSSE(result, model)
-		} else {
-			sse = kilo.ResponsesSSE(result, model)
-		}
-		emitNotify(emit, req.ID, "sse", map[string]any{"data": sse})
-		emitNotify(emit, req.ID, "end", map[string]any{})
-		return
-	}
-	if kind == "messages" {
-		emitResult(emit, req.ID, kilo.ChatToAnthropic(result, model))
-	} else {
-		emitResult(emit, req.ID, kilo.ChatToResponses(result, model))
-	}
 }
 
 func (h *Handler) handleGatewayChat(ctx context.Context, req request, params chatParams, emit emitter) {

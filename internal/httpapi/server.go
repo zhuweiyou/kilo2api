@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 
@@ -157,6 +158,9 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	if errBody != nil {
 		writeJSON(w, status, errBody, nil)
 		return
+	}
+	if s.cfg.Debug {
+		log.Printf("chat request model=%s stream=%v", model, payload["stream"] == true)
 	}
 
 	if stream, _ := payload["stream"].(bool); !stream {

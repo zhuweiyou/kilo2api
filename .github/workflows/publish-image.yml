@@ -1,17 +1,11 @@
 name: Publish image
 
-# 双架构不使用 QEMU：amd64 / arm64 各自在原生 runner 上构建，按 digest 推送，
-# 最后用一个 merge job 把两个架构的 digest 合并成多架构 manifest。
-# 只用 GitHub Hosted runner：ubuntu-24.04（x64）+ ubuntu-24.04-arm（arm64）。
-# arm64 runner 对公开仓库免费；若仓库是私有的，把 runner 改成自建 [self-hosted, linux, arm64]。
-#
-# 触发：push main、push v* tag、手动。不监听 PR —— 别人的 PR 只跑 CI 静态检查。
+# main 推送与 v* tag 构建并发布 GHCR 镜像；不监听 PR（PR 只跑 Static checks）。
+# 双架构不用 QEMU：amd64 / arm64 各自在原生 runner 构建，按 digest 推送后合并 manifest。
 on:
   push:
-    branches:
-      - main
-    tags:
-      - "v*"
+    branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -27,7 +21,20 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  # 统一算一次版本号和提交 sha，供两个构建 job 和 merge job 复用。
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet & Test
+        run: make vet test
+
   meta:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -35,17 +42,13 @@ jobs:
       sha: ${{ steps.source.outputs.sha }}
       version: ${{ steps.version.outputs.value }}
     steps:
-      - name: Check out source
+      - name: Checkout
         uses: actions/checkout@v4
         with:
-          persist-credentials: false
           fetch-depth: 0
-
       - name: Read source revision
         id: source
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      # tag v1.2.3 -> 1.2.3；main/手动 -> <最近tag>-SNAPSHOT-<短sha>
       - name: Resolve build version
         id: version
         run: |
@@ -59,9 +62,8 @@ jobs:
           fi
           echo "value=${value}" >> "$GITHUB_OUTPUT"
 
-  # 每个架构在自己的原生 runner 上构建，只按 digest 推送（不打 tag）。
   build:
-    needs: meta
+    needs: [test, meta]
     strategy:
       fail-fast: false
       matrix:
@@ -78,21 +80,16 @@ jobs:
       contents: read
       packages: write
     steps:
-      - name: Check out source
+      - name: Checkout
         uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ github.token }}
-
       - name: Build and push by digest
         id: build
         uses: docker/build-push-action@v6
@@ -100,22 +97,19 @@ jobs:
           context: .
           file: docker/Dockerfile
           platforms: ${{ matrix.platform }}
-          # 只推单架构 digest，不打 tag；manifest 在 merge job 里合成。
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.revision=${{ needs.meta.outputs.sha }}
             org.opencontainers.image.version=${{ needs.meta.outputs.version }}
           build-args: |
             VERSION=${{ needs.meta.outputs.version }}
-          cache-from: type=gha,scope=build-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=build-${{ matrix.arch }}
-
+          cache-from: type=gha,scope=kilo-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=kilo-${{ matrix.arch }}
       - name: Export digest
         run: |
           mkdir -p "${{ runner.temp }}/digests"
           digest="${{ steps.build.outputs.digest }}"
           touch "${{ runner.temp }}/digests/${digest#sha256:}"
-
       - name: Upload digest
         uses: actions/upload-artifact@v4
         with:
@@ -124,11 +118,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # 合并清单：把两个架构的 digest 合成 multi-arch manifest 并打上版本标签。
   merge:
-    needs:
-      - meta
-      - build
+    needs: [meta, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -141,20 +132,14 @@ jobs:
           path: ${{ runner.temp }}/digests
           pattern: digests-*
           merge-multiple: true
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ github.token }}
-
-      # 标签规则：
-      #   main    -> latest + sha-<sha>
-      #   v1.2.3  -> 1.2.3、1.2（tag 构建不推 sha）
       - name: Generate image metadata
         id: meta
         uses: docker/metadata-action@v5
@@ -166,7 +151,6 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=sha-${{ needs.meta.outputs.sha }},enable=${{ github.ref_type != 'tag' }}
-
       - name: Create multi-arch manifest
         env:
           DIGESTS: ${{ runner.temp }}/digests

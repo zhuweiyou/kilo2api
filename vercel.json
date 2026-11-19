@@ -1,17 +1,16 @@
 {
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": "hono",
-  "routes": [
+  "buildCommand": "make build-vercel",
+  "outputDirectory": "public",
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 300,
+      "includeFiles": "bin/**"
+    }
+  },
+  "rewrites": [
     {
-      "src": "/(.*)",
-      "dest": "/api/index",
-      "transforms": [
-        {
-          "type": "request.path",
-          "op": "set",
-          "args": "/$1"
-        }
-      ]
+      "source": "/(.*)",
+      "destination": "/api/index.js"
     }
   ]
 }

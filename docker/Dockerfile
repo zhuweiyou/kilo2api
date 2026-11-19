@@ -1,34 +1,17 @@
-# 多阶段构建：
-#  - build 阶段用 Vite+（vp pack）把各端入口打成纯 JS 产物；
-#  - runtime 阶段只带生产依赖 + dist，运行 `node dist/entries/node.mjs`。
-# 部署产物不需要 vite-plus，也不需要任何原生编译。
-FROM node:24-slim AS build
-WORKDIR /app
-
-RUN npm install -g pnpm
-
-COPY package.json pnpm-lock.yaml* ./
-RUN pnpm install
-
-COPY tsconfig.json vite.config.ts ./
-COPY src ./src
-COPY api ./api
-RUN pnpm build
-
-# 去掉 vite-plus 等构建期依赖，只保留运行时依赖（hono / @hono/node-server / undici）
-RUN pnpm prune --prod
-
-FROM node:24-slim AS runtime
-# 构建期注入版本号，运行时通过 KILO2API_VERSION 透出到 /health。
+# 纯 Go 运行时：静态二进制 + CA 证书，镜像里没有运行时依赖。
+FROM golang:1.27-alpine AS build
 ARG VERSION="dev"
-WORKDIR /app
-ENV NODE_ENV=production \
-    PORT=8080 \
-    KILO2API_VERSION=${VERSION}
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false \
+    -ldflags "-s -w -X kilo2api/internal/config.Version=${VERSION}" -o /out/kilo2api ./cmd/kilo2api
 
-COPY --from=build /app/package.json ./
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/dist ./dist
-
+FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/kilo2api /kilo2api
+ENV PORT=8080
 EXPOSE 8080
-CMD ["node", "dist/entries/node.mjs"]
+USER 65534:65534
+ENTRYPOINT ["/kilo2api"]

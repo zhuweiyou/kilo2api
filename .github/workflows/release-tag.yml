@@ -1,0 +1,108 @@
+name: Release tag
+
+# 每次 main 拿到新提交就自动发一个小版本 v0.1.<N+1>：
+# 先跑测试门禁 → 打 tag（用 GITHUB_TOKEN，不会触发 push 工作流）→
+# 显式 dispatch publish-image 构建该 tag 的双架构镜像 →
+# 构建 linux amd64/arm64 二进制并创建 GitHub Release（附产物与自动生成 notes）。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  # 用 GITHUB_TOKEN 推的 tag 不会触发 push 工作流，需要显式 dispatch publish-image。
+  actions: write
+
+concurrency:
+  group: release-tag
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet & Test
+        run: make vet test
+
+  tag:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # 幂等：HEAD 已带 v0.1.N 就沿用，否则取最大 v0.1.N + 1（首个 v0.1.1）。
+      - name: Resolve target version
+        id: version
+        run: |
+          set -euo pipefail
+          git fetch --tags --force
+          EXISTING="$(git describe --tags --exact-match HEAD 2>/dev/null || true)"
+          if echo "$EXISTING" | grep -qE '^v0\.1\.[0-9]+$'; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+            echo "version=$EXISTING" >> "$GITHUB_OUTPUT"
+          else
+            LAST="$(git tag -l 'v0.1.*' --sort=-v:refname | head -n1)"
+            if [ -z "$LAST" ]; then NEXT=1; else N="${LAST#v0.1.}"; NEXT=$((N + 1)); fi
+            echo "already=false" >> "$GITHUB_OUTPUT"
+            echo "version=v0.1.$NEXT" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build release binaries
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          VERSION="${{ steps.version.outputs.version }}"; VERSION="${VERSION#v}"
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false \
+              -ldflags "-s -w -X kilo2api/internal/config.Version=${VERSION}" \
+              -o "release/kilo2api_linux_${arch}" ./cmd/kilo2api
+          done
+          ( cd release && sha256sum ./* > SHA256SUMS && cat SHA256SUMS )
+
+      - name: Create and push tag
+        if: steps.version.outputs.already == 'false'
+        env:
+          NEW: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$NEW" -m "release $NEW"
+          git push origin "$NEW"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$NEW" >/dev/null 2>&1; then
+            echo "Release $NEW already exists"
+          else
+            gh release create "$NEW" release/* --title "$NEW" --verify-tag --generate-notes
+          fi
+
+      - name: Trigger image publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: ${{ steps.version.outputs.version }}
+        run: gh workflow run publish-image.yml --ref "$NEW"

@@ -1,11 +1,10 @@
-node_modules
-dist
-.wrangler
-.vercel
 .git
 .github
 .idea
 .vscode
+bin
+public
+dist
 *.log
 .env
 .env.*

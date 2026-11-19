@@ -27,7 +27,7 @@ func main() {
 	apiKey := flag.String("api-key", os.Getenv("API_KEY"), "网关与节点共用的 API Key（不传则自动生成）")
 	sourceDir := flag.String("source-dir", ".", "仓库源码目录（供 Vercel 构建）")
 	baseURL := flag.String("base-url", "", "上游网关地址（默认官方）")
-	projectPrefix := flag.String("project-prefix", "kilo2api", "Vercel 项目名前缀")
+	prune := flag.Bool("prune", false, "缩容时删除多余的节点项目")
 	flag.Parse()
 
 	if *deployMode {
@@ -39,14 +39,14 @@ func main() {
 			log.Fatal("未提供 Vercel token")
 		}
 		options := deploy.Options{
-			Token:      token,
-			TeamID:     *teamID,
-			NodeCount:  *nodeCount,
-			APIKey:     *apiKey,
-			BaseURL:    *baseURL,
-			SourceDir:  *sourceDir,
-			ProjectFmt: *projectPrefix,
-			Out:        os.Stdout,
+			Token:     token,
+			TeamID:    *teamID,
+			NodeCount: *nodeCount,
+			APIKey:    *apiKey,
+			BaseURL:   *baseURL,
+			SourceDir: *sourceDir,
+			Prune:     *prune,
+			Out:       os.Stdout,
 		}
 		if err := deploy.Run(context.Background(), options); err != nil {
 			log.Fatalf("部署失败: %v", err)

@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/cors"
 
 	"kilo2api/internal/config"
 	"kilo2api/internal/gateway"
@@ -44,7 +46,18 @@ func writeJSON(w http.ResponseWriter, status int, payload any, headers map[strin
 func New(cfg config.Config, service *kilo.Service, pool *gateway.Pool) http.Handler {
 	server := &Server{cfg: cfg, service: service, pool: pool}
 	router := chi.NewRouter()
-	router.Use(server.cors)
+	router.Use(middleware.RequestID)
+	router.Use(middleware.RealIP)
+	router.Use(middleware.Logger)
+	router.Use(middleware.Recoverer)
+	router.Use(cors.Handler(cors.Options{
+		AllowedOrigins:   []string{"*"},
+		AllowedMethods:   []string{"GET", "POST", "OPTIONS"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "X-API-Key", "x-api-key", "Content-Type"},
+		ExposedHeaders:   []string{"Retry-After"},
+		AllowCredentials: false,
+		MaxAge:           300,
+	}))
 
 	router.Get("/", server.health)
 	router.Get("/health", server.health)
@@ -73,20 +86,6 @@ func (s *Server) auth(next http.Handler) http.Handler {
 		}
 		if !s.cfg.Authorized(token) {
 			writeJSON(w, http.StatusUnauthorized, kilo.LocalError("Invalid API key", "invalid_api_key"), nil)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// cors 是跨域中间件。
-func (s *Server) cors(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, X-API-Key, x-api-key, Content-Type")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		next.ServeHTTP(w, r)

@@ -60,8 +60,10 @@ VERCEL_TOKEN=xxx ./bin/kilo2api -deploy -nodes 5 -api-key sk-xxx
 
 - 直接用 **Vercel REST API**（不依赖 vercel CLI / Node SDK）；
 - 每个节点/网关都是同一个仓库源码，仅靠环境变量 `MODE=node|gateway` 区分；
-- 部署完成后打印网关地址、各节点地址和 `API_KEY`，直接可用；
-- 更新：重新执行一次 `-deploy`，或按仓库 tag 重新部署即可。
+- 项目名随机：`kilo2api-gateway-<随机>`、`kilo2api-node-<随机>`（多节点从第 2 个起 `-2`、`-3`）；
+- **本地不保存任何状态**：重复执行会列出已有 `kilo2api-gateway-*` 项目、自动接管同后缀的一组节点并更新；没有则重新随机生成；
+- `-nodes N` 支持扩容；缩容时多余节点会提示，加 `-prune` 才会删除；
+- 部署完成后打印网关地址、各节点地址和 `API_KEY`，直接可用。
 
 本地也能模拟网关/节点：
 

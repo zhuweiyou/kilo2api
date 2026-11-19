@@ -1,6 +1,8 @@
 // Package deploy 用 Vercel REST API（不依赖 vercel CLI / Node SDK）
-// 一键部署「1 个网关 + N 个节点」。每个项目都是同一个仓库源码，
-// 只靠环境变量 MODE=gateway/node 区分角色。
+// 一键部署并接管「1 个网关 + N 个节点」。
+//
+// 项目名是确定性的（带后缀，例如 kilo2api-gateway-xxx / kilo2api-node-1-xxx），
+// 因此换设备、同一账号重复执行都是「发现并更新已有项目」，本地不保存任何状态。
 package deploy
 
 import (
@@ -9,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,23 +19,28 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
 
-const apiBase = "https://api.vercel.com"
+const (
+	apiBase       = "https://api.vercel.com"
+	projectPrefix = "kilo2api"
+)
 
 // Options 是一键部署参数。
 type Options struct {
-	Token      string
-	TeamID     string
-	NodeCount  int
-	APIKey     string
-	BaseURL    string
-	SourceDir  string
-	ProjectFmt string // 项目名前缀，默认 kilo2api
-	Out        io.Writer
+	Token     string
+	TeamID    string
+	NodeCount int
+	APIKey    string
+	BaseURL   string
+	SourceDir string
+	Prune     bool
+	Out       io.Writer
 }
 
 type fileEntry struct {
@@ -40,10 +48,44 @@ type fileEntry struct {
 	Data string `json:"data"`
 }
 
+type project struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+type envEntry struct {
+	ID    string `json:"id"`
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+type projectRecord struct {
+	Name string `json:"name"`
+	ID   string `json:"id"`
+	URL  string `json:"url"`
+}
+
+type apiError struct {
+	Status  int
+	Message string
+}
+
+func (e *apiError) Error() string {
+	return fmt.Sprintf("Vercel API %d: %s", e.Status, e.Message)
+}
+
 type client struct {
 	token  string
 	teamID string
 	http   *http.Client
+}
+
+type deployment struct {
+	ID           string `json:"id"`
+	URL          string `json:"url"`
+	ReadyState   string `json:"readyState"`
+	ErrorMessage string `json:"errorMessage"`
 }
 
 func newClient(token, teamID string) *client {
@@ -80,7 +122,7 @@ func (c *client) request(ctx context.Context, method, path string, body any, out
 	defer func() { _ = response.Body.Close() }()
 	payload, _ := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("Vercel API %s %s -> %d: %s", method, path, response.StatusCode, strings.TrimSpace(string(payload)))
+		return &apiError{Status: response.StatusCode, Message: strings.TrimSpace(string(payload))}
 	}
 	if out != nil && len(payload) > 0 {
 		if err := json.Unmarshal(payload, out); err != nil {
@@ -90,14 +132,7 @@ func (c *client) request(ctx context.Context, method, path string, body any, out
 	return nil
 }
 
-type deployment struct {
-	ID           string `json:"id"`
-	URL          string `json:"url"`
-	ReadyState   string `json:"readyState"`
-	ErrorMessage string `json:"errorMessage"`
-}
-
-// Run 执行一键部署：先部署 N 个节点，再部署网关（节点列表写入网关 NODES）。
+// Run 执行一键部署（幂等，本地无状态）：先部署 N 个节点，再部署网关并写入节点列表。
 func Run(ctx context.Context, options Options) error {
 	out := options.Out
 	if out == nil {
@@ -112,10 +147,32 @@ func Run(ctx context.Context, options Options) error {
 	if options.SourceDir == "" {
 		options.SourceDir = "."
 	}
-	if options.ProjectFmt == "" {
-		options.ProjectFmt = "kilo2api"
+
+	api := newClient(options.Token, options.TeamID)
+
+	name, found := discoverSuffix(ctx, api)
+	if found {
+		fmt.Fprintf(out, "发现已有部署: %s（接管并更新）\n", name)
+	} else {
+		name = randomHex(4)
+		fmt.Fprintf(out, "未发现已有部署，使用随机项目名: %s\n", name)
 	}
+	gatewayName := fmt.Sprintf("%s-gateway-%s", projectPrefix, name)
+	nodeName := func(index int) string {
+		if index == 1 {
+			return fmt.Sprintf("%s-node-%s", projectPrefix, name)
+		}
+		return fmt.Sprintf("%s-node-%s-%d", projectPrefix, name, index)
+	}
+
 	apiKey := options.APIKey
+	if apiKey == "" {
+		if existing, err := getProject(ctx, api, gatewayName); err == nil && existing != nil {
+			if value := getEnvValue(ctx, api, existing.ID, "API_KEY"); value != "" {
+				apiKey = value
+			}
+		}
+	}
 	if apiKey == "" {
 		apiKey = "sk-" + randomHex(12)
 	}
@@ -124,23 +181,14 @@ func Run(ctx context.Context, options Options) error {
 	if err != nil {
 		return err
 	}
-	api := newClient(options.Token, options.TeamID)
 
-	var user struct {
-		User struct {
-			Username string `json:"username"`
-			Email    string `json:"email"`
-		} `json:"user"`
-	}
-	if err := api.request(ctx, http.MethodGet, "/v2/user", nil, &user); err == nil && user.User.Username != "" {
-		fmt.Fprintf(out, "Vercel 账号: %s\n", user.User.Username)
-	}
+	fmt.Fprintf(out, "项目名: %s / %s（重复执行会接管并更新）\n", gatewayName, nodeName(1))
 
-	nodeURLs := make([]string, 0, options.NodeCount)
+	nodeRecords := make([]projectRecord, 0, options.NodeCount)
 	for index := 1; index <= options.NodeCount; index++ {
-		name := fmt.Sprintf("%s-node-%d", options.ProjectFmt, index)
-		fmt.Fprintf(out, "\n[%d/%d] 部署节点 %s ...\n", index, options.NodeCount, name)
-		deployedURL, alias, err := deployProject(ctx, api, out, files, name, map[string]string{
+		name := nodeName(index)
+		fmt.Fprintf(out, "\n[%d/%d] 部署/更新节点 %s ...\n", index, options.NodeCount, name)
+		record, err := deployProject(ctx, api, out, files, name, map[string]string{
 			"MODE":              "node",
 			"API_KEY":           apiKey,
 			"KILO2API_BASE_URL": options.BaseURL,
@@ -148,13 +196,20 @@ func Run(ctx context.Context, options Options) error {
 		if err != nil {
 			return fmt.Errorf("部署节点 %s 失败: %w", name, err)
 		}
-		fmt.Fprintf(out, "  节点地址: %s （部署: %s）\n", alias, deployedURL)
-		nodeURLs = append(nodeURLs, alias)
+		fmt.Fprintf(out, "  节点地址: %s （项目ID: %s）\n", record.URL, record.ID)
+		nodeRecords = append(nodeRecords, record)
 	}
 
-	gatewayName := options.ProjectFmt + "-gateway"
-	fmt.Fprintf(out, "\n[网关] 部署 %s ...\n", gatewayName)
-	deployedURL, alias, err := deployProject(ctx, api, out, files, gatewayName, map[string]string{
+	if err := reconcileNodes(ctx, api, out, name, options.Prune, nodeRecords); err != nil {
+		return err
+	}
+
+	nodeURLs := make([]string, 0, len(nodeRecords))
+	for _, record := range nodeRecords {
+		nodeURLs = append(nodeURLs, record.URL)
+	}
+	fmt.Fprintf(out, "\n[网关] 部署/更新 %s ...\n", gatewayName)
+	gatewayRecord, err := deployProject(ctx, api, out, files, gatewayName, map[string]string{
 		"MODE":              "gateway",
 		"API_KEY":           apiKey,
 		"NODE_API_KEY":      apiKey,
@@ -166,35 +221,87 @@ func Run(ctx context.Context, options Options) error {
 	}
 
 	fmt.Fprintln(out, "\n================ 部署完成 ================")
-	fmt.Fprintf(out, "网关: %s  （部署: %s）\n", alias, deployedURL)
+	fmt.Fprintf(out, "网关: %s （项目ID: %s）\n", gatewayRecord.URL, gatewayRecord.ID)
 	fmt.Fprintln(out, "节点:")
-	for index, nodeURL := range nodeURLs {
-		fmt.Fprintf(out, "  %d) %s\n", index+1, nodeURL)
+	for index, record := range nodeRecords {
+		fmt.Fprintf(out, "  %d) %s （项目ID: %s）\n", index+1, record.URL, record.ID)
 	}
 	fmt.Fprintf(out, "API Key: %s\n", apiKey)
-	fmt.Fprintf(out, "使用: base_url=%s/v1  api_key=%s\n", alias, apiKey)
+	fmt.Fprintf(out, "使用: base_url=%s/v1  api_key=%s\n", gatewayRecord.URL, apiKey)
 	return nil
 }
 
-func deployProject(ctx context.Context, api *client, out io.Writer, files []fileEntry, name string, env map[string]string) (string, string, error) {
-	// 1) 确保项目存在（已存在则忽略 409）。
-	_ = api.request(ctx, http.MethodPost, "/v11/projects", map[string]any{"name": name, "framework": nil}, nil)
-
-	// 2) 写入环境变量（已存在则忽略 409）。
-	for key, value := range env {
-		if value == "" && key != "DEBUG" {
+// discoverSuffix 通过列出已有项目发现上一次部署的随机后缀（本地不保存状态）。
+func discoverSuffix(ctx context.Context, api *client) (string, bool) {
+	projects, err := listProjects(ctx, api)
+	if err != nil {
+		return "", false
+	}
+	pattern := regexp.MustCompile("^" + regexp.QuoteMeta(projectPrefix) + `-gateway-(.+)$`)
+	best := ""
+	var newest int64
+	for _, item := range projects {
+		match := pattern.FindStringSubmatch(item.Name)
+		if match == nil {
 			continue
 		}
-		body := map[string]any{
-			"key":    key,
-			"value":  value,
-			"type":   "encrypted",
-			"target": []string{"production", "preview", "development"},
+		if match[1] != "" && item.CreatedAt >= newest {
+			best = match[1]
+			newest = item.CreatedAt
 		}
-		_ = api.request(ctx, http.MethodPost, "/v10/projects/"+url.PathEscape(name)+"/env", body, nil)
+	}
+	return best, best != ""
+}
+
+// reconcileNodes 发现同后缀的历史节点项目：超出 N 的提示或删除（-prune）。
+func reconcileNodes(ctx context.Context, api *client, out io.Writer, suffix string, prune bool, keep []projectRecord) error {
+	existing, err := listProjects(ctx, api)
+	if err != nil {
+		return nil
+	}
+	pattern := regexp.MustCompile("^" + regexp.QuoteMeta(projectPrefix) + `-node-` + regexp.QuoteMeta(suffix) + `(?:-\d+)?$`)
+	keepNames := map[string]bool{}
+	for _, record := range keep {
+		keepNames[record.Name] = true
+	}
+	matched := make([]project, 0)
+	for _, item := range existing {
+		if pattern.MatchString(item.Name) {
+			matched = append(matched, item)
+		}
+	}
+	sort.Slice(matched, func(i, j int) bool { return matched[i].Name < matched[j].Name })
+	for _, item := range matched {
+		if keepNames[item.Name] {
+			continue
+		}
+		if prune {
+			if err := api.request(ctx, http.MethodDelete, "/v9/projects/"+url.PathEscape(item.ID), nil, nil); err != nil {
+				fmt.Fprintf(out, "  删除多余节点 %s 失败: %v\n", item.Name, err)
+			} else {
+				fmt.Fprintf(out, "  已删除多余节点 %s\n", item.Name)
+			}
+		} else {
+			fmt.Fprintf(out, "  提示: 存在多余节点 %s（未删除，加 -prune 可删除）\n", item.Name)
+		}
+	}
+	return nil
+}
+
+func deployProject(ctx context.Context, api *client, out io.Writer, files []fileEntry, name string, env map[string]string) (projectRecord, error) {
+	projectID, err := ensureProject(ctx, api, name)
+	if err != nil {
+		return projectRecord{}, err
+	}
+	for key, value := range env {
+		if value == "" {
+			continue
+		}
+		if err := upsertEnv(ctx, api, projectID, key, value); err != nil {
+			fmt.Fprintf(out, "  设置环境变量 %s 失败: %v\n", key, err)
+		}
 	}
 
-	// 3) 用内联文件创建生产部署。构建走 vercel.json / Makefile 的 build-vercel。
 	body := map[string]any{
 		"name":    name,
 		"project": name,
@@ -208,17 +315,87 @@ func deployProject(ctx context.Context, api *client, out io.Writer, files []file
 	}
 	var created deployment
 	if err := api.request(ctx, http.MethodPost, "/v13/deployments?forceNew=1", body, &created); err != nil {
-		return "", "", err
+		return projectRecord{}, err
 	}
 	fmt.Fprintf(out, "  部署已创建 %s，等待构建...\n", created.ID)
 
 	ready := waitReady(ctx, api, created.ID, 20*time.Minute)
 	if ready.ReadyState != "READY" {
-		return "", "", fmt.Errorf("构建未成功: state=%s error=%s", ready.ReadyState, ready.ErrorMessage)
+		return projectRecord{}, fmt.Errorf("构建未成功: state=%s error=%s", ready.ReadyState, ready.ErrorMessage)
 	}
-	deployedURL := "https://" + ready.URL
-	alias := fmt.Sprintf("https://%s.vercel.app", name)
-	return deployedURL, alias, nil
+	return projectRecord{Name: name, ID: projectID, URL: fmt.Sprintf("https://%s.vercel.app", name)}, nil
+}
+
+func ensureProject(ctx context.Context, api *client, name string) (string, error) {
+	existing, err := getProject(ctx, api, name)
+	if err != nil {
+		return "", err
+	}
+	if existing != nil {
+		return existing.ID, nil
+	}
+	_ = api.request(ctx, http.MethodPost, "/v11/projects", map[string]any{"name": name, "framework": nil}, nil)
+	created, err := getProject(ctx, api, name)
+	if err != nil {
+		return "", err
+	}
+	if created == nil {
+		return "", fmt.Errorf("项目 %s 创建后仍查不到", name)
+	}
+	return created.ID, nil
+}
+
+func getProject(ctx context.Context, api *client, name string) (*project, error) {
+	var item project
+	err := api.request(ctx, http.MethodGet, "/v9/projects/"+url.PathEscape(name), nil, &item)
+	if err != nil {
+		var apiErr *apiError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &item, nil
+}
+
+func listProjects(ctx context.Context, api *client) ([]project, error) {
+	var response struct {
+		Projects []project `json:"projects"`
+	}
+	if err := api.request(ctx, http.MethodGet, "/v9/projects?limit=100", nil, &response); err != nil {
+		return nil, err
+	}
+	return response.Projects, nil
+}
+
+func getEnvValue(ctx context.Context, api *client, projectID, key string) string {
+	var response struct {
+		Envs []envEntry `json:"envs"`
+	}
+	if err := api.request(ctx, http.MethodGet, "/v9/projects/"+url.PathEscape(projectID)+"/env?decrypt=false", nil, &response); err != nil {
+		return ""
+	}
+	for _, entry := range response.Envs {
+		if entry.Key == key {
+			return entry.Value
+		}
+	}
+	return ""
+}
+
+func upsertEnv(ctx context.Context, api *client, projectID, key, value string) error {
+	var response struct {
+		Envs []envEntry `json:"envs"`
+	}
+	if err := api.request(ctx, http.MethodGet, "/v9/projects/"+url.PathEscape(projectID)+"/env?decrypt=false", nil, &response); err == nil {
+		for _, entry := range response.Envs {
+			if entry.Key == key {
+				return api.request(ctx, http.MethodPatch, "/v9/projects/"+url.PathEscape(projectID)+"/env/"+url.PathEscape(entry.ID), map[string]any{"value": value}, nil)
+			}
+		}
+	}
+	body := map[string]any{"key": key, "value": value, "type": "plain", "target": []string{"production", "preview", "development"}}
+	return api.request(ctx, http.MethodPost, "/v10/projects/"+url.PathEscape(projectID)+"/env", body, nil)
 }
 
 func waitReady(ctx context.Context, api *client, id string, timeout time.Duration) deployment {
@@ -240,7 +417,7 @@ func waitReady(ctx context.Context, api *client, id string, timeout time.Duratio
 	return deployment{ReadyState: "TIMEOUT", ErrorMessage: "等待 Vercel 构建超时"}
 }
 
-// collectFiles 读取部署所需的最小源码集合（Go 核心 + Node 薄层 + 构建文件）。
+// collectFiles 读取部署所需的最小源码集合。
 func collectFiles(root string) ([]fileEntry, error) {
 	base := []string{"go.mod", "go.sum", "Makefile", "vercel.json", "api/index.js"}
 	files := make([]fileEntry, 0, 32)
@@ -280,6 +457,19 @@ func collectFiles(root string) ([]fileEntry, error) {
 		}
 	}
 	return files, nil
+}
+
+func sanitize(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	var builder strings.Builder
+	for _, char := range value {
+		if (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9') {
+			builder.WriteRune(char)
+		} else if char == '-' || char == '_' || char == '.' {
+			builder.WriteRune('-')
+		}
+	}
+	return strings.Trim(builder.String(), "-")
 }
 
 func randomHex(bytes int) string {

@@ -48,13 +48,39 @@ docker compose -f docker/docker-compose.yml up -d --build
 2. 设置环境变量 `API_KEY`（可选）；
 3. Deploy。`make build-vercel` 会编译 `bin/kilo2api`，`api/index.js` 首次请求时 spawn 它。
 
+## 一键部署（Vercel 网关 + 多节点）
+
+```bash
+# 交互式：打开浏览器创建 Vercel Token，然后自动部署 1 个网关 + 5 个节点
+./bin/kilo2api -deploy -nodes 5
+
+# 非交互
+VERCEL_TOKEN=xxx ./bin/kilo2api -deploy -nodes 5 -api-key sk-xxx
+```
+
+- 直接用 **Vercel REST API**（不依赖 vercel CLI / Node SDK）；
+- 每个节点/网关都是同一个仓库源码，仅靠环境变量 `MODE=node|gateway` 区分；
+- 部署完成后打印网关地址、各节点地址和 `API_KEY`，直接可用；
+- 更新：重新执行一次 `-deploy`，或按仓库 tag 重新部署即可。
+
+本地也能模拟网关/节点：
+
+```bash
+# 节点
+MODE=node PORT=8081 ./bin/kilo2api
+# 网关（把请求轮询转发到节点）
+MODE=gateway NODES=http://127.0.0.1:8081 PORT=8080 ./bin/kilo2api
+```
+
 ## 接口
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/v1/chat/completions` | 对话，支持 stream / 工具调用 / 图片输入 |
+| POST | `/v1/chat/completions` | OpenAI Chat，支持 stream / 工具调用 / 图片输入 |
+| POST | `/v1/messages` | Anthropic Messages 兼容 |
+| POST | `/v1/responses` | OpenAI Responses 兼容 |
 | GET | `/v1/models` | 模型列表（只含免费模型，标准格式含 context_length / architecture） |
-| GET | `/health` | 状态、版本 |
+| GET | `/health` | 状态、版本、mode、节点数 |
 | GET | `/ip` | 出口 IP（Cloudflare trace） |
 
 别名：`/chat/completions`、`/models`。
@@ -67,14 +93,13 @@ docker compose -f docker/docker-compose.yml up -d --build
 | `API_KEY` | 空 | 鉴权密钥，逗号分隔多个；空表示不校验 |
 | `DEBUG` | `false` | 调试日志 |
 | `PROXY_URL` | 空 | 单机模式可选 HTTP 出口代理（http/https/socks5） |
+| `MODE` | `standalone` | `standalone` / `node` / `gateway` |
+| `NODES` | 空 | gateway 模式下的节点地址（逗号分隔） |
+| `NODE_API_KEY` | 空 | gateway 访问节点用的 key |
 | `KILO2API_BASE_URL` | 官方网关 | 覆盖上游地址 |
 | `KILO2API_CONNECT_TIMEOUT_MS` | `90000` | 建连 / 等响应头超时 |
 | `KILO2API_TIMEOUT_MS` | `300000` | 单次请求总超时（对齐 Vercel 免费计划 5 分钟） |
 
-设置 `API_KEY` 后，`/v1/chat/completions` 与 `/v1/models` 都需要 `Authorization: Bearer <key>`；`/health`、`/ip` 公开。
+设置 `API_KEY` 后，业务接口与 `/v1/models` 都需要 `Authorization: Bearer <key>`；`/health`、`/ip` 公开。
 
-## CI / 发布
 
-- `.github/workflows/static-checks.yml`：push main / PR / 手动 → `golangci-lint` + `make fmt-check vet test` + `make build`；PR 不构建镜像。
-- `.github/workflows/publish-image.yml`：push main / `v*` tag → 双架构镜像（amd64 / arm64 原生 runner 各自构建，合并 manifest），推送 `ghcr.io/<repo>`。
-- `.github/workflows/release-tag.yml`：push main 自动发 `v0.1.N`（测试门禁 → 打 tag → 构建 linux amd64/arm64 二进制 + `SHA256SUMS` → GitHub Release → 触发镜像发布）。

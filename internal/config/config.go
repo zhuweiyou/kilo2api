@@ -34,6 +34,10 @@ type Config struct {
 	ConnectTimeout time.Duration
 	Timeout        time.Duration
 	ProxyURL       string
+	// Mode: standalone（默认，直连上游）/ gateway（聚合节点）/ node（作为节点直连上游）。
+	Mode    string
+	Nodes   []string
+	NodeKey string
 }
 
 // Load 读取环境变量；非法值直接报错，避免“以为配了其实没生效”。
@@ -61,6 +65,15 @@ func Load() (Config, error) {
 		}
 	}
 
+	mode, err := loadMode()
+	if err != nil {
+		return Config{}, err
+	}
+	nodes, err := loadNodes()
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		APIKeys:        splitKeys(os.Getenv("API_KEY")),
 		Debug:          os.Getenv("DEBUG") == "true",
@@ -69,7 +82,43 @@ func Load() (Config, error) {
 		ConnectTimeout: loadConnectTimeout(),
 		Timeout:        loadTimeout(),
 		ProxyURL:       proxy,
+		Mode:           mode,
+		Nodes:          nodes,
+		NodeKey:        strings.TrimSpace(os.Getenv("NODE_API_KEY")),
 	}, nil
+}
+
+func loadMode() (string, error) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MODE"))) {
+	case "", "standalone", "single", "local":
+		return "standalone", nil
+	case "gateway":
+		return "gateway", nil
+	case "node":
+		return "node", nil
+	default:
+		return "", fmt.Errorf("MODE 只能是 standalone / gateway / node，当前为 %q", os.Getenv("MODE"))
+	}
+}
+
+func loadNodes() ([]string, error) {
+	raw := strings.TrimSpace(os.Getenv("NODES"))
+	if raw == "" {
+		return nil, nil
+	}
+	nodes := make([]string, 0)
+	for _, part := range strings.Split(raw, ",") {
+		value := strings.TrimRight(strings.TrimSpace(part), "/")
+		if value == "" {
+			continue
+		}
+		parsed, err := url.Parse(value)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return nil, fmt.Errorf("NODES 里的节点地址非法: %q", value)
+		}
+		nodes = append(nodes, value)
+	}
+	return nodes, nil
 }
 
 func splitKeys(raw string) []string {

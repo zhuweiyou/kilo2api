@@ -124,7 +124,7 @@ export default async function handler(req, res) {
   if (path === "/" || path === "/health") return rpcJson(res, "health", {})
   if (path === "/ip") return rpcJson(res, "ip", {})
 
-  if (!["/v1/models", "/models", "/v1/chat/completions", "/chat/completions"].includes(path)) {
+  if (!["/v1/models", "/models", "/v1/chat/completions", "/chat/completions", "/v1/messages", "/v1/responses"].includes(path)) {
     return sendJson(res, 404, errorPayload("Not found", "invalid_request_error"))
   }
 
@@ -133,6 +133,10 @@ export default async function handler(req, res) {
   }
 
   if (path === "/v1/models" || path === "/models") return rpcJson(res, "models", {})
+
+  let method = "chat"
+  if (path === "/v1/messages") method = "messages"
+  if (path === "/v1/responses") method = "responses"
 
   const raw = await readBody(req)
   let payload
@@ -143,12 +147,12 @@ export default async function handler(req, res) {
   }
 
   if (payload?.stream !== true) {
-    return rpcJson(res, "chat", { body: payload, stream: false })
+    return rpcJson(res, method, { body: payload, stream: false })
   }
 
   // 流式：先等第一条消息，确认不是校验错误再提交 SSE 响应头。
   let started = false
-  const outcome = await rpcCall("chat", { body: payload, stream: true }, (data) => {
+  const outcome = await rpcCall(method, { body: payload, stream: true }, (data) => {
     if (!started) {
       res.writeHead(200, {
         ...CORS,
